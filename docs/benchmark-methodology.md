@@ -132,8 +132,10 @@ result. Compare disk results only when the tested paths are operationally simila
 
 - A complete run must satisfy the schema and required workload checks.
 - A GPU run is partial when any visible device worker is missing.
-- Within each machine and category, only the newest complete run enters rankings.
-- Older complete runs remain visible as superseded history.
+- Each ranking uses the newest complete run that measured that workload on the
+  machine. A CPU-only run can update CPU, memory and disk results while the
+  previous GPU measurements stay in the GPU rankings.
+- History marks a complete run as superseded once newer runs cover all its rankings.
 - Failures and incompatible attempts can be annotated without receiving a performance
   rating.
 

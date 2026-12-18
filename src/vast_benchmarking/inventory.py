@@ -126,14 +126,18 @@ def _describe(record: dict[str, Any]) -> None:
     vast = main.get("vast", {})
     system = main.get("system") or record.get("capacity") or {}
     listing = vast.get("specs") or record.get("specs") or {}
-    devices = system.get("gpus") or []
+    gpu_run = next(
+        (r for r in general if r["status"] == "complete" and r["system"].get("gpus")),
+        main,
+    )
+    devices = gpu_run.get("system", {}).get("gpus") or []
     gpu_model = listing.get("gpu_name") or vast.get("listed_gpu_name")
     count = listing.get("num_gpus") or vast.get("listed_num_gpus")
     gpu = f"{count}× {gpu_model}" if count and gpu_model else None
     rate = record.get("hourly_rate")
     reliability = listing.get("reliability", vast.get("reliability"))
     record.update(
-        gpu=main.get("gpu_summary") if devices else gpu,
+        gpu=gpu_run.get("gpu_summary") if devices else gpu,
         cpu=system.get("cpu_model") or listing.get("cpu_name"),
         effective=system.get("cpu_effective"),
         ram=system.get("memory_effective_bytes", system.get("memory_total_bytes")),
@@ -174,7 +178,7 @@ def _describe(record: dict[str, Any]) -> None:
         "Image": vast.get("image") or record.get("image"),
         "Benchmark version": main.get("benchmark_version"),
         "Worker SHA-256": vast.get("worker_sha256"),
-        "GPU timer": main.get("config", {}).get("cuda_timing"),
+        "GPU timer": gpu_run.get("config", {}).get("cuda_timing"),
     }
     measured = {label: system.get(key) for label, key in OBSERVED.items()}
     for label, key in SIZES.items():
@@ -224,7 +228,7 @@ def _describe(record: dict[str, Any]) -> None:
     }.items():
         entries = [str(d.get(field, "?")) for d in devices]
         measured[label] = ", ".join(entries) if entries and set(entries) != {"?"} else None
-    cards = sorted(main.get("gpu_results", []), key=lambda d: d.get("device_index", 0))
+    cards = sorted(gpu_run.get("gpu_results", []), key=lambda d: d.get("device_index", 0))
     for field, label in {
         "compute_capability": "GPU compute capability",
         "total_memory_bytes": "CUDA memory per card (bytes)",
@@ -246,7 +250,7 @@ def _describe(record: dict[str, Any]) -> None:
         entries = [
             card.get(field, (card.get("gemm_tflops") or {}).get(field))
             for card in cards
-            if main["status"] == "complete"
+            if gpu_run["status"] == "complete"
         ]
         per_card[label] = (
             ", ".join("?" if x is None else str(round(x, 3)) for x in entries)

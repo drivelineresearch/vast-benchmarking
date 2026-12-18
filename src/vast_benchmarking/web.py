@@ -103,7 +103,9 @@ def _dashboard_data(
             gpu.pop("uuid", None)
         run["rental_key"] = machine_key(run)
     runs: list[dict[str, Any]] = []
-    seen: set[tuple[Any, ...]] = set()
+    # list_runs is newest first. A CPU-only run can replace CPU measurements
+    # while the most recent complete GPU measurement still comes from an older run.
+    seen: set[tuple[Any, str]] = set()
     for run in all_runs:
         if campaign and scope == "all" and run["vast"].get("campaign") != campaign["id"]:
             run["leaderboard_state"] = "archive"
@@ -111,13 +113,20 @@ def _dashboard_data(
         if run.get("status") != "complete":
             run["leaderboard_state"] = "partial"
             continue
-        cfd = run["profile"] in CFD_PROFILES
-        category = run["profile"] if cfd else run.get("vast", {}).get("category")
-        key = (run.get("machine_id") or run.get("run_id"), cfd, category)
-        if key in seen:
+        machine = run.get("machine_id") or run["run_id"]
+        profile = run["profile"]
+        measured = {m["name"] for m in run["metrics"]}
+        ranked = []
+        for key, (name, _) in LEADERBOARD_METRICS.items():
+            if profile != key and (profile in CFD_PROFILES or key in CFD_PROFILES):
+                continue
+            if name in measured and (machine, key) not in seen:
+                ranked.append(key)
+                seen.add((machine, key))
+        run["ranked_metrics"] = ranked
+        if not ranked:
             run["leaderboard_state"] = "superseded"
             continue
-        seen.add(key)
         run["leaderboard_state"] = "accepted"
         runs.append(run)
     leaderboards: dict[str, dict[str, Any]] = {}
@@ -130,11 +139,8 @@ def _dashboard_data(
         return region == "all" or record["location"].split(",")[-1].strip() in {"US", "CA", "MX"}
 
     filtered = [run for run in runs if selected(run)]
-    general_runs = [run for run in filtered if run["profile"] not in CFD_PROFILES]
     for key, (metric_name, label) in LEADERBOARD_METRICS.items():
-        candidates = general_runs
-        if key in CFD_PROFILES:
-            candidates = [run for run in filtered if run["profile"] == key]
+        candidates = [run for run in filtered if key in run["ranked_metrics"]]
         rows = metric_leaderboard(candidates, metric_name, limit=max(len(runs), 6))
         top_value = max((row["value"] for row in rows), default=0)
         for row in rows:
