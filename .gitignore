@@ -26,3 +26,6 @@ id_*
 .DS_Store
 .idea/
 .vscode/
+
+# Deployment-specific licensed branding
+src/vast_benchmarking/static/brand/

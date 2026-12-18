@@ -54,3 +54,9 @@ def test_benchmark_status_marks_partial_gpu_concurrency() -> None:
 
     assert status == "partial"
     assert "1/2 visible devices" in issues[0]
+
+
+def test_duplicate_devices_cannot_inflate_gpu_totals() -> None:
+    system = {"gpus": [{"index": 0}, {"index": 1}]}
+    results = [{"device_index": index} for index in (0, 1, 1)]
+    assert "duplicate" in gpu_concurrency_issue(system, results)

@@ -13,6 +13,7 @@ def revalidate(path: Path, db_path: Path) -> tuple[str, str, list[str]]:
     result = BenchmarkResult.from_dict(json.loads(path.read_text()))
     previous = result.status
     status, issues = benchmark_status(
+        profile=result.profile,
         system=result.system,
         metrics=result.metrics,
         gpu_results=result.gpu_results,

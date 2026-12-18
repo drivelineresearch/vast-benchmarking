@@ -1,0 +1,17 @@
+# OpenFOAM v2406 worker for the CPU profiles (linux/amd64).
+FROM ubuntu:24.04
+
+ARG FOAM_POOL=https://dl.openfoam.com/repos/deb/dists/noble/main/pool/2406_260127
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates curl openssh-server python3 python3-numpy python3-flask \
+    && curl -fsSL --retry 3 "$FOAM_POOL/binary-all/openfoam2406-common_2406.260127-2_all.deb" -o /tmp/common.deb \
+    && curl -fsSL --retry 3 "$FOAM_POOL/binary-amd64/openfoam2406_2406.260127-2_amd64.deb" -o /tmp/foam.deb \
+    && echo "b190d732c3f9d1f6d497d2e6f979f079377d95cd4dddc540edc184af849420f4  /tmp/common.deb" | sha256sum -c - \
+    && echo "03bad61c14ebe92d10a0382a6fa362107524dfc36171e7d7b816b055802657c0  /tmp/foam.deb" | sha256sum -c - \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/common.deb /tmp/foam.deb \
+    && rm -rf /tmp/*.deb /var/lib/apt/lists/* /etc/ssh/ssh_host_*
+
+WORKDIR /workspace/vast-benchmarking
+COPY src ./src
+ENV PYTHONPATH=/workspace/vast-benchmarking/src
+CMD ["bash", "-c", "source /usr/lib/openfoam/openfoam2406/etc/bashrc && exec python3 -m vast_benchmarking run --profile \"${CFD_PROFILE:-cfd-14}\""]

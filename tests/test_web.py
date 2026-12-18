@@ -102,7 +102,7 @@ def test_forwarded_prefix_is_used_for_links(tmp_path, sample_result: BenchmarkRe
     )
 
     assert response.status_code == 200
-    assert b'href="/vast-benchmark/static/app.css"' in response.data
+    assert b'href="/vast-benchmark/static/app.css?v=' in response.data
     assert b'href="/vast-benchmark/runs/' in response.data
 
 

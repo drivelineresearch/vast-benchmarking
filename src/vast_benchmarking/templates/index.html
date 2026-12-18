@@ -1,180 +1,204 @@
 {% extends "base.html" %}
-{% block title %}Leaderboard{% endblock %}
+{% from "macros.html" import price, cpu %}
 {% block content %}
-<section class="hero hero-compact">
-  <img class="hero-art" src="{{ url_for('static', filename='vast-benchmarking-header-v2.png') }}" alt="" aria-hidden="true">
-  <div class="hero-content">
-    <p class="eyebrow">HARDWARE INTELLIGENCE</p>
-    <h1>Which machine <span>actually performs?</span></h1>
-    <p class="hero-copy">
-      Reproducible GPU, effective CPU, memory, and disk stress tests in under ten minutes.
-    </p>
-    <div class="hero-meta">
-      <span><small>Latest snapshot</small><strong>{{ runs[0].finished_at[:19].replace('T', ' ') if runs else 'No runs yet' }}</strong></span>
-      <span><small>Benchmark status</small><strong>{{ summary.complete_count }} accepted / {{ summary.run_count }} stored</strong></span>
-    </div>
-  </div>
-</section>
-
-<section class="kpi-grid" aria-label="Benchmark summary">
-  <article class="kpi"><span>Runs</span><strong>{{ summary.run_count }}</strong><small>stored results</small></article>
-  <article class="kpi"><span>Machines</span><strong>{{ summary.machine_count }}</strong><small>Vast hosts</small></article>
-  <article class="kpi"><span>GPUs tested</span><strong>{{ summary.gpu_count }}</strong><small>concurrent devices</small></article>
-  <article class="kpi accent"><span>Estimated spend</span><strong>${{ '%.2f'|format(rentals.estimated_cost or 0) }}</strong><small>$10.00 campaign cap</small></article>
-</section>
-
-<section class="leaderboard-section">
-  <div class="section-heading">
-    <div>
-      <p class="eyebrow">MACHINE-BY-MACHINE COMPARISON</p>
-      <h2>Category rankings</h2>
-    </div>
-    <p>Choose a workload to compare measured performance, historical rental price, and the exact Vast machine behind every result.</p>
-  </div>
-  <div class="tabs" role="tablist" aria-label="Leaderboard category">
-      {% for key, board in leaderboards.items() %}
-      <button class="tab{% if loop.first %} active{% endif %}" id="tab-{{ key }}" data-tab="{{ key }}" type="button" role="tab" aria-controls="panel-{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ board.title }}</button>
-      {% endfor %}
-  </div>
-
-  {% for key, board in leaderboards.items() %}
-  <section class="category-board{% if loop.first %} active{% endif %}" id="panel-{{ key }}" data-panel="{{ key }}" data-display-limit="{{ board.display_limit }}" role="tabpanel" aria-labelledby="tab-{{ key }}"{% if not loop.first %} hidden{% endif %}>
-    {% if board.rows %}
-    <div class="category-title">
-      <div>
-        <p class="eyebrow">{{ board.metric }}</p>
-        <h2>{{ board.title }}</h2>
-      </div>
-      <p>Showing the top {{ board.display_limit }} of {{ board.candidate_count }} accepted machines. Bars are percent of the category leader; prices are historical rates captured at benchmark time.</p>
-    </div>
-
-    <figure class="chart-card">
-      <figcaption>
-        <span class="chart-caption-copy">
-          <strong>Measured performance</strong>
-          <span>{{ board.title }} · {{ board.rows[0].unit }} · zero baseline</span>
-        </span>
-        <span class="sort-controls" aria-label="Sort {{ board.title }} rankings">
-          <button class="sort-button active" type="button" data-sort-key="performance" aria-pressed="true">Max performance</button>
-          <button class="sort-button" type="button" data-sort-key="value" aria-pressed="false">Best perf / $</button>
-        </span>
-      </figcaption>
-      <div class="bar-chart" aria-label="{{ board.title }} performance by Vast machine ID">
-        {% for row in board.rows %}
-        <div class="chart-row" data-performance="{{ row.value }}" data-value="{{ row.value_per_dollar or -1 }}"{% if loop.index > board.display_limit %} hidden{% endif %} aria-label="Machine {{ row.machine_id }}: {{ '%.2f'|format(row.value) }} {{ row.unit }}, {{ '%.1f'|format(row.performance_percent) }} percent of best, ${{ '%.3f'|format(row.hourly_rate or 0) }} per hour">
-          <span class="chart-label"><strong><i data-rank-target>{{ loop.index }}</i> · #{{ row.machine_id }}</strong><small>{{ row.label }}</small></span>
-          <span class="chart-track"><i class="performance-fill" style="width: {{ '%.1f'|format(row.performance_percent) }}%"></i></span>
-          <span class="chart-metrics">
-            <strong>{{ '%.2f'|format(row.value) }} <small>{{ row.unit }}</small></strong>
-            <b>{{ '%.1f'|format(row.performance_percent) }}% of best</b>
-            <b class="price">${{ '%.3f'|format(row.hourly_rate or 0) }}/hr</b>
-            <b title="Measured performance divided by hourly rental rate">{{ row.value_per_dollar_display }} perf/$</b>
-          </span>
-        </div>
-        {% endfor %}
-      </div>
-    </figure>
-
-    <div class="machine-detail-list">
-      {% for row in board.rows %}
-      <a class="machine-detail-card" href="{{ url_for('run_detail', run_id=row.run_id) }}" data-performance="{{ row.value }}" data-value="{{ row.value_per_dollar or -1 }}"{% if loop.index > board.display_limit %} hidden{% endif %}>
-        <span class="rank" data-rank-target>{{ loop.index }}</span>
-        <span class="machine-identity">
-          <small>VAST MACHINE ID</small>
-          <strong>#{{ row.machine_id }}</strong>
-          <b>{{ row.label }}</b>
-          <em>Offer #{{ row.offer_id }} · Instance #{{ row.instance_id }} · Run {{ row.run_short_id }}</em>
-        </span>
-        <span class="machine-result">
-          <small>{{ board.title }}</small>
-          <strong>{{ '%.2f'|format(row.value) }} <em>{{ row.unit }}</em></strong>
-          <span class="result-meta">
-            <b>{{ '%.1f'|format(row.performance_percent) }}% of best</b>
-            <b class="price">${{ '%.3f'|format(row.hourly_rate or 0) }}/hr</b>
-            <b>{{ row.value_per_dollar_display }} perf/$</b>
-          </span>
-        </span>
-        <span class="machine-spec-grid">
-          <span class="machine-spec"><small>GPU</small><strong>{{ row.gpu_summary }}</strong><em>{% if row.gpu_count %}{{ '%.1f'|format(row.gpu_vram_gib) }} GiB each{% else %}No CUDA GPU{% endif %}</em></span>
-          <span class="machine-spec"><small>CPU</small><strong>{{ row.cpu_model }}</strong><em>{{ row.cpu_effective }} effective cores</em></span>
-          <span class="machine-spec"><small>HOST</small><strong>{{ '%.0f'|format(row.memory_gib) }} GiB RAM</strong><em>{{ row.location }} · CUDA {{ row.cuda_version }}</em></span>
-          <span class="machine-spec"><small>PROVIDER</small><strong>{{ row.verification }}</strong><em>{% if row.reliability_pct is not none %}{{ '%.2f'|format(row.reliability_pct) }}% reliability{% else %}Reliability unavailable{% endif %}</em></span>
-          <span class="machine-spec"><small>RUN</small><strong>{{ '%.1f'|format(row.duration_seconds) }} seconds</strong><em>{% if row.annotation and row.annotation.rating %}{{ row.annotation.rating }} · {% endif %}Open complete metrics →</em></span>
-        </span>
-      </a>
-      {% endfor %}
-    </div>
-    {% else %}
-      <div class="empty-state"><strong>No {{ board.title|lower }} data yet.</strong></div>
-    {% endif %}
-  </section>
-  {% endfor %}
-</section>
-
-<section class="panel run-history" id="run-history">
-  <div class="section-heading">
-    <div>
-      <p class="eyebrow">COMPLETE RECORD</p>
-      <h2>All run history</h2>
-    </div>
-    <p>Every stored result remains inspectable. Accepted runs feed the leaderboards; partial and superseded runs stay visible for auditability.</p>
-  </div>
-  {% if all_runs %}
-  <div class="history-list">
-    {% for run in all_runs %}
-    <a class="history-row" href="{{ url_for('run_detail', run_id=run.run_id) }}">
-      <span class="history-state {{ run.leaderboard_state }}">{{ run.leaderboard_state }}</span>
-      <span class="machine">
-        <strong>{% if run.machine_id %}Machine #{{ run.machine_id }} · {% endif %}{{ run.label }}</strong>
-        <small>{% if run.offer_id %}Offer #{{ run.offer_id }} · {% endif %}{% if run.instance_id %}Instance #{{ run.instance_id }} · {% endif %}{{ run.gpu_summary }} · {{ run.cpu_effective }} effective CPU cores</small>
-      </span>
-      <span class="history-finished">{{ run.finished_at[:19].replace('T', ' ') }} UTC</span>
-      <span class="history-duration">
-        {% if run.annotation and run.annotation.rating %}{{ run.annotation.rating }} · {% endif %}{{ '%.1f'|format(run.duration_seconds) }}s
-      </span>
-    </a>
-    {% endfor %}
-  </div>
-  {% else %}
-  <div class="empty-state"><strong>No stored runs yet.</strong></div>
-  {% endif %}
-</section>
-
-<section class="panel machine-intelligence" id="machine-intelligence">
-  <div class="section-heading">
-    <div>
-      <p class="eyebrow">LOCAL MACHINE INTELLIGENCE</p>
-      <h2>Ratings and known issues</h2>
-    </div>
-    <p>Durable local notes keyed by Vast machine ID. Vast's visible rental labels are temporary instance labels; failed attempts never affect performance leaderboards.</p>
-  </div>
-  {% if machine_annotations %}
-  <div class="annotation-list">
-    {% for annotation in machine_annotations %}
-    <article class="annotation-row">
-      <span class="annotation-disposition {{ annotation.disposition }}">{{ annotation.disposition }}</span>
-      <span class="machine">
-        <strong>Machine {{ annotation.machine_id }}{% if annotation.rating %} · {{ annotation.rating }}{% endif %}</strong>
-        <small>{{ annotation.category or 'cross-category' }}{% if annotation.tags %} · {{ annotation.tags|join(' · ') }}{% endif %}</small>
-      </span>
-      <p>{{ annotation.notes }}</p>
-    </article>
-    {% endfor %}
-  </div>
-  {% else %}
-  <div class="empty-state"><strong>No machine annotations yet.</strong></div>
-  {% endif %}
-</section>
-
-<section class="panel methodology">
+{% set gpu = metric in ('gpu_cv', 'gpu_compute') %}
+{% set job = 'images' if metric == 'gpu_cv' else 'steps' if board.is_cfd else none %}
+{% set target = 10000000 if metric == 'gpu_cv' else 1000 %}
+{% set unit = 'steps/$' if board.is_cfd else 'perf/$' %}
+{% set titles = {'gpu_cv':'GPU vision', 'gpu_compute':'GPU FP16', 'cfd-14':'OpenFOAM 14', 'cfd-32':'OpenFOAM 32', 'cpu_multi':'Multicore', 'cpu_single':'Single thread', 'memory':'Memory', 'disk':'Disk'} %}
+<div class="topline">
   <div>
-    <p class="eyebrow">METHOD</p>
-    <h2>Designed for a ten-minute ceiling</h2>
+    <h1>Machine rankings</h1>
+    <p>{% if campaign %}{{ campaign.title }} · 4 to 8 RTX 5080 or 5090 cards · CPU pool with 128+ effective vCPUs{% elif has_campaign %}Earlier rentals use a different benchmark method. These results stay separate from the current campaign.{% else %}Compare measured throughput and cost by workload.{% endif %}</p>
   </div>
-  <div class="method-grid">
-    <article><strong>GPU intensity</strong><p>Concurrent FP16 GEMM at three matrix sizes plus a CV convolution stack on every visible GPU.</p></article>
-    <article><strong>CPU reality</strong><p>Uses the lower of container CPU affinity and cgroup quota as effective cores, then measures single-thread and all-core SHA-256 plus Torch matmul.</p></article>
-    <article><strong>I/O truth</strong><p>RAM copy/fill/scale and fsync-backed sequential disk writes with cache-drop advice before reads.</p></article>
+  <div class="tools">
+    {% if has_campaign %}<a class="action" href="{{ url_for('index',scope='archive' if campaign else 'latest') }}">{{ 'Earlier results' if campaign else 'Current results' }}</a>{% endif %}
+    <a class="action primary" href="{{ url_for('download_inventory',scope=scope) }}">Download specs CSV</a>
+  </div>
+</div>
+{% if campaign %}
+<section class="summary" aria-label="Campaign status">
+  <div><small>{{ "Fleet test charges" if has_baseball else "Vast charges" }}</small><strong>${{ '%.3f'|format(campaign.cost) }}</strong> of ${{ '%g'|format(campaign.budget) }}
+    <div class="bar"><i style="width: {{ [100*campaign.cost/campaign.budget,100]|min }}%"></i></div>
+  </div>
+  <div><small>Machines rented</small><strong>{{ campaign.rented }}</strong> of {{ campaign.max_machines }}</div>
+  <div><small>With results</small><strong>{{ summary.machine_count }}</strong> machines</div>
+  <div><small>Rate limit</small><strong>${{ '%.2f'|format(campaign.rate_cap) }}</strong> / hour</div>
+  <div><small>Active at last check</small><strong>{{ campaign.active }}</strong>
+    <small>{{ campaign.checked[:10] }} · {{ campaign.checked[11:16] }} UTC</small>
+  </div>
+</section>
+{% if campaign.missing_charges %}<p class="notice">Charges are pending for {{ campaign.missing_charges }} {{ 'rental' if campaign.missing_charges == 1 else 'rentals' }}. Totals include posted charges only.</p>{% endif %}
+{% endif %}
+<section id="rankings" aria-label="Category rankings">
+  {% if has_baseball and campaign %}
+  <a class="case-route" href="{{ url_for('baseball') }}"><strong>Baseball CFD</strong><span>Compare 14 and 32 ranks on the rotating four-seam case</span><b aria-hidden="true">→</b></a>
+  {% endif %}
+  <div class="tabs" role="navigation" aria-label="Workloads">
+    {% for key, title in titles.items() %}
+    <a href="{{ url_for('index',metric=key,scope=scope,pool=pool,region=region) }}#rankings" {% if metric == key %}aria-current="page"{% endif %}>{{ title }}<span>({{ leaderboards[key].rows|length }})</span></a>
+    {% endfor %}
+  </div>
+  <div class="line">
+    <div>
+      <h2>{{ board.title }}</h2>
+      <small>{% if board.is_cfd %}Synthetic cavity · 1 million cells · 10 timed steps after 2 warmups{% elif gpu %}Concurrent FP16 · {{ 'synthetic 224 × 224 images' if metric == 'gpu_cv' else 'dense matrix multiplication' }}{% elif metric in ('cpu_multi','cpu_single') %}SHA-256 throughput · {{ 'all available workers' if metric == 'cpu_multi' else 'one worker' }}{% elif metric == 'disk' %}Sequential write including fsync{% else %}Best of three memory copies{% endif %}{% if campaign %} · One trial per machine{% endif %}</small>
+    </div>
+    {% if campaign %}
+    <form class="tools" action="{{ url_for('index') }}#rankings" method="get">
+      <input type="hidden" name="scope" value="{{ scope }}">
+      <input type="hidden" name="metric" value="{{ metric }}">
+      <label>Machine pool<select name="pool">{% for key,text in [('all','Both pools'),('cpu','CPU · 128+ vCPU'),('gpu','GPU · 4 to 8 cards')] %}<option value="{{ key }}" {{ 'selected' if key == pool }}>{{ text }}</option>{% endfor %}</select></label>
+      <label>Region<select name="region"><option value="all">All regions</option><option value="na" {{ 'selected' if region == 'na' }}>North America</option></select></label>
+      <button type="submit">Apply</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if board.rows %}
+  {% set fastest = board.rows[0] %}
+  {% set best = board.value_leader %}
+  <div class="highlights">
+    <div class="leaders">
+      {% for leader, heading in ((fastest,'Max performance'),(best,'Best perf / $')) %}
+      <article>
+        <h3>{{ heading }}</h3>
+        {% if leader %}
+        <strong class="score">{% if loop.first %}{{ '{:,.1f}'.format(leader.value) }} {{ leader.unit }}{% elif metric == 'gpu_cv' %}{{ '{:,.2f}'.format(leader.value_per_dollar*3600/1000000) }}M images/${% else %}{{ leader.value_per_dollar_display }} {{ unit }}{% endif %}</strong>
+        {% if metric == 'gpu_cv' and not loop.first %}<small class="cost-throughput">{{ leader.value_per_dollar_display }} {{ unit }}</small>{% endif %}
+        <a href="{{ url_for('run_detail',run_id=leader.run_id) }}">{{ 'Machine #' ~ leader.machine_id if leader.machine_id else leader.label }}</a>
+        <div class="model">{{ (inventory[leader.rental_key].gpu if gpu else inventory[leader.rental_key].cpu) or leader.label }}</div>
+        <small>{{ leader.location }} · {{ price(leader.hourly_rate) }}{% if leader.hourly_rate %}/h{% endif %}</small>
+        {% else %}<p>No priced runs</p>{% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    {% if board.priced %}
+    <figure>
+      <figcaption>Throughput vs. hourly rate <small>{{ fastest.unit }} · Gold marks efficient machines.</small></figcaption>
+      <div id="plot" data-top="{{ board.top_value }}" data-max="{{ board.max_rate }}" data-unit="{{ fastest.unit }}"></div>
+      <small id="readout" aria-live="polite">Select a point to see its run.</small>
+    </figure>
+    {% endif %}
+  </div>
+  <div class="line ranking-tools">
+    <div class="tools sizing">
+      <label>Sort by<select id="sort">
+        <option value="score">Measured performance</option>
+        <option value="value">Performance per dollar</option>
+        <option value="rate">Lowest hourly rate</option>
+        {% if gpu %}<option value="percard">Speed per card</option>{% endif %}
+        {% if board.is_cfd %}<option value="scale">32 vs. 14 ranks</option>{% endif %}
+        <option value="vcpus">Effective vCPUs</option>
+      </select></label>
+      {% if job %}<label>Job size ({{ job }})<input id="job" type="number" step="1" min="1" max="1000000000000" value="{{ target }}" data-factor="{{ 1 if board.is_cfd else 3600 }}"></label>{% endif %}
+    </div>
+    <form class="tools" id="pick" action="{{ url_for('compare') }}" method="get">
+      <input type="hidden" name="scope" value="{{ scope }}">
+      <small id="selection" aria-live="polite">Select up to 4 machines</small><button type="submit" class="primary" disabled>Compare</button>
+    </form>
+  </div>
+  <div class="scroll" role="region" aria-label="Measured performance" tabindex="0">
+    <table class="ranking">
+      <thead><tr><th>Pick</th><th>Machine</th><th>{{ 'Cards and capacity' if gpu else 'CPU and capacity' }}</th><th>Speed</th><th class="num">$/h</th><th class="num">{{ 'Steps/$' if board.is_cfd else 'Perf/$' }}</th>{% if job %}<th class="num">Est. cost / time</th>{% endif %}<th class="num">{{ '32 / 14' if board.is_cfd else 'Reliability' }}</th></tr></thead>
+      <tbody id="scores">
+      {% for row in board.rows %}
+      {% set record=inventory[row.rental_key] %}
+      {% set per_card = row.value / row.gpu_count if gpu and row.gpu_count else none %}
+      <tr id="row-{{ loop.index }}" data-scale="{{ record.scale or '' }}" data-percard="{{ per_card or '' }}" data-score="{{ row.value }}" data-rate="{{ row.hourly_rate or '' }}" data-value="{{ row.value_per_dollar or '' }}" data-vcpus="{{ record.effective or '' }}" data-optimal="{{ 'yes' if row.frontier else 'no' }}" data-name="{{ '#' ~ row.machine_id if row.machine_id else row.label }} · {{ row.location }}">
+        <td><label class="pick"><input type="checkbox" name="rental" value="{{ row.rental_key }}" form="pick" aria-label="Compare {{ row.machine_id or row.label }}"></label></td>
+        <th scope="row"><a href="{{ url_for('run_detail',run_id=row.run_id) }}">{{ 'Machine #' ~ row.machine_id if row.machine_id else row.label }}</a><small>{{ row.location }}</small>{% if campaign %}<small>{{ record.pool|upper }} pool</small>{% endif %}</th>
+        <td>{% if gpu %}{{ record.gpu or row.gpu_summary }}<small>{{ '%.1f'|format(row.gpu_vram_gib) }} GiB per GPU{% if record.effective %} · {{ '%g'|format(record.effective) }} vCPU{% endif %}</small>
+          {% if record.min_watts is not none %}<small>{{ '%g'|format(record.min_watts) }}{% if record.min_watts != record.max_watts %} to {{ '%g'|format(record.max_watts) }}{% endif %} W limit per card</small>{% endif %}
+          {% else %}{{ cpu(record) }}{% endif %}
+          <a class="sub" href="{{ url_for('compare', rental=row.rental_key,scope=scope) }}">All specs</a></td>
+        <td class="speed"><strong>{{ '{:,.2f}'.format(row.value) }} {{ row.unit }}</strong>
+          <div class="bar"><i style="width: {{ row.performance_percent }}%"></i></div>
+          <small>{{ '%.1f'|format(row.performance_percent) }}% of best</small>
+          {% if per_card %}<small>{{ '{:,.1f}'.format(per_card) }} {{ row.unit }} per card</small>{% endif %}
+          {% if row.step_min is not none %}<small>{{ '%.3f'|format(row.step_min) }} to {{ '%.3f'|format(row.step_max) }} s/step</small>{% endif %}
+        </td>
+        <td class="num" data-label="Hourly rate">{{ price(row.hourly_rate) }}</td>
+        <td class="num" data-label="{{ unit }}"><strong>{{ row.value_per_dollar_display }}</strong>{% if metric == 'gpu_cv' and row.value_per_dollar %}<small>{{ '{:,.2f}'.format(row.value_per_dollar*3600/1000000) }}M images/$</small>{% endif %}{% if row.frontier %}<small class="edge">Efficient</small>{% endif %}</td>
+        {% if job %}<td class="num" data-label="Est. cost / time"><span class="estimate">{% if row.hourly_rate and row.value %}${{ '%.3f'|format(target * row.hourly_rate / row.value / (1 if board.is_cfd else 3600)) }}{% else %}Unavailable{% endif %}</span>
+          <small class="duration">{% if row.value %}{{ '{:,.1f}'.format(target / row.value * (3600 if board.is_cfd else 1)) }} s{% endif %}</small>
+        </td>{% endif %}
+        <td class="num" data-label="{{ '32 / 14' if board.is_cfd else 'Reliability' }}">{% if board.is_cfd %}{{ '%.2f×'|format(record.scale) if record.scale else 'Unavailable' }}{% else %}{{ '%.2f%%'|format(row.reliability_pct) if row.reliability_pct is not none else 'Unavailable' }}<small>{{ row.verification }}</small>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="help">Bars show speed relative to the fastest result in this view. {% if gpu %}Per-card speed is the concurrent average. Power limits come from the driver.{% endif %} Efficient machines offer the highest speed for their price or less. Ties go to the cheaper machine. {% if job %}Job cost and time assume steady throughput for the selected {{ job }}. They exclude setup, data transfer and idle time.{% endif %} {% if board.is_cfd %}32 / 14 divides 32-rank speed by 14-rank speed on the same rental. Below 1× means 14 ranks ran faster. The range shows observed step times.{% else %}Perf/$ divides {{ fastest.unit }} by the hourly price.{% if metric == 'gpu_cv' %} Images/$ converts that rate to images per hour first.{% endif %}{% endif %}</p>
+  {% else %}
+  <p class="notice">No complete results for this selection. {% if pool != 'all' or region != 'all' %}<a href="{{ url_for('index',scope=scope,metric=metric) }}#rankings">Clear filters</a>{% else %}Choose another workload or check the machine inventory.{% endif %}</p>
+  {% endif %}
+</section>
+<section id="inventory">
+  <div class="line">
+    <div><h2>Machine inventory</h2><p>Every rental appears here, including failed starts. Open a machine to compare the listing and measured specs.</p></div>
+    <a class="action" href="{{ url_for('download_inventory',scope=scope) }}">Download specs CSV</a>
+  </div>
+  <div class="scroll" tabindex="0" role="region" aria-label="All machine specifications">
+    <table>
+      <thead><tr><th>Machine</th><th>Pool</th><th>GPUs</th><th>CPU and capacity</th><th class="num">$/h</th><th class="num">Charged</th><th>Outcome</th></tr></thead>
+      <tbody>
+      {% for key, record in inventory.items() %}
+        <tr><th scope="row"><a href="{{ url_for('compare',rental=key,scope=scope) }}">{{ 'Machine #' ~ record.machine_id if record.machine_id else record.run_id[:8] }}</a><small>{{ record.location }}</small></th>
+          <td data-label="Pool">{{ record.pool|upper if record.pool else 'Other' }}</td>
+          <td data-label="GPUs">{{ record.gpu or 'Unavailable' }}{% if record.specs and record.specs.gpu_ram %}<small>{{ '%.1f'|format(record.specs.gpu_ram/1024) }} GiB per GPU</small>{% endif %}</td>
+          <td data-label="CPU">{{ cpu(record) }}{% if record.specs and record.specs.cpu_cores_effective %}<small>{{ '%g'|format(record.specs.cpu_cores_effective) }} vCPU listed</small>{% endif %}</td>
+          <td class="num" data-label="Rate per hour">{{ price(record.hourly_rate) }}</td>
+          <td class="num" data-label="Charged">{{ '$%.3f'|format(record.cost) if record.cost is defined and record.cost is not none else 'Unavailable' }}</td>
+          <td data-label="Outcome"><span class="state {{ 'ok' if record.groups.Rental.Outcome|lower == 'complete' else 'issue' }}">{{ record.groups.Rental.Outcome }}</span>
+          {% if record.runs %}<small>{% for test in record.runs|reverse %}<a href="{{ url_for('run_detail',run_id=test.run_id) }}">{{ test.profile }}</a>{{ ' · ' if not loop.last }}{% endfor %}</small>{% endif %}
+          </td>
+        </tr>
+      {% else %}<tr><td colspan="7">No rentals recorded.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<section id="history">
+  <details><summary>All run history ({{ all_runs|length }})</summary>
+    <div class="scroll" tabindex="0" role="region" aria-label="Benchmark runs">
+      <table>
+        <thead><tr><th>Run</th><th>Profile</th><th>Rental</th><th>Finished (UTC)</th><th>Seconds</th><th>Ranking status</th></tr></thead>
+        <tbody>
+        {% for run in all_runs %}
+          <tr>
+            <th><a href="{{ url_for('run_detail',run_id=run.run_id) }}">{{ run.label }}</a><small>{{ run.run_id[:8] }}</small></th>
+            <td>{{ run.profile }}</td>
+            <td>{% if run.machine_id %}Machine #{{ run.machine_id }}<small>Offer #{{ run.offer_id }} · Instance #{{ run.instance_id }}</small>{% else %}Local{% endif %}</td>
+            <td>{{ run.finished_at[:10] }} {{ run.finished_at[11:19] }}</td>
+            <td>{{ '%.2f'|format(run.duration_seconds) }}</td>
+            <td>{{ run.leaderboard_state }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% if machine_annotations %}
+  <details><summary>Ratings and known issues ({{ machine_annotations|length }})</summary>
+    {% for note in machine_annotations %}
+    <p><strong>Machine #{{ note.machine_id }} · {{ note.rating or note.disposition }}</strong> {{ note.notes }}</p>
+    {% endfor %}
+  </details>
+  {% endif %}
+</section>
+<section id="method">
+  <h2>How to read the results</h2>
+  <div class="method">
+    <div><h3>OpenFOAM</h3>
+      <p>The CPU solver runs the same synthetic cavity with 14 and 32 MPI ranks. Timing excludes mesh setup, decomposition and warmup. It measures solver speed for this case. Baseball simulations need their own validation.</p>
+    </div>
+    <div><h3>GPU and CPU tests</h3>
+      <p>The GPU test sums throughput across all visible cards running together. CPU tests use the container’s CPU quota and affinity. A card listed on a CPU rental may have no GPU measurements.</p>
+    </div>
+    <div><h3>Price and confidence</h3>
+      <p>Rankings use the latest complete run per machine and category. Prices are historical. A single trial cannot establish repeatability. Check current availability and rates before renting.</p>
+      <a href="{{ url_for('api_runs',scope=scope) }}">Download run data (JSON)</a>
+    </div>
   </div>
 </section>
 {% endblock %}

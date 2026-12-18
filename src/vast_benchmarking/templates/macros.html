@@ -1,0 +1,28 @@
+{% macro price(rate) -%}{% if rate is not none and rate %}${{ '%.3f'|format(rate) }}{% else %}Unpriced{% endif %}{%- endmacro %}
+{% macro cpu(record) -%}
+  {{ record.cpu or 'Unavailable' }}
+  {% if record.effective %}<small>{{ '%g'|format(record.effective) }} vCPU{% if record.ram %} · {{ '%.1f'|format(record.ram/1073741824) }} GiB RAM{% endif %}</small>{% endif %}
+{%- endmacro %}
+{% macro specs(records, links=false) %}
+<div class="scroll spec-table" tabindex="0" role="region" aria-label="Machine specifications">
+  <table class="comparison">
+    <thead><tr><th>Specification</th>{% for record in records %}<th>{% if links and record.run_id %}<a href="{{ url_for('run_detail',run_id=record.run_id) }}">{% endif %}{{ 'Machine #' ~ record.machine_id if record.machine_id else 'Local' }}{% if links and record.run_id %}</a>{% endif %}<small>{{ record.location }}</small></th>{% endfor %}</tr></thead>
+    {% for title, fields in records[0].groups.items() %}
+    <tbody>
+      {% set section=namespace(shown=false) %}
+      {% for field in fields %}
+      {% set values=records|map(attribute='groups')|map(attribute=title)|map(attribute=field)|list %}
+      {% if values|reject('none')|list %}
+        {% if not section.shown %}
+          <tr class="group"><th colspan="{{ records|length+1 }}">{{ title }}</th></tr>
+          {% set section.shown=true %}
+        {% endif %}
+        <tr><th scope="row">{{ field }}</th>{% for value in values %}
+        <td>{% if value is none %}<span class="muted">Unavailable</span>{% elif value is float %}{{ '%.6g'|format(value) }}{% else %}{{ value }}{% endif %}</td>{% endfor %}</tr>
+      {% endif %}
+      {% endfor %}
+    </tbody>
+    {% endfor %}
+  </table>
+</div>
+{% endmacro %}

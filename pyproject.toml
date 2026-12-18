@@ -54,6 +54,9 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 vast_benchmarking = [
+  "cavity/0/*",
+  "cavity/constant/*",
+  "cavity/system/*",
   "templates/*.html",
   "static/*.css",
   "static/*.js",

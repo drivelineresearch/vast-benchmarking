@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shlex
@@ -13,8 +14,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .cfd import CFD_PROFILES, PROFILES
+from .inventory import public_specs
 from .storage import ingest_json, record_rental_event, rental_summary
-from .vast_api import VastAPIError, VastClient, read_api_key
+from .vast_api import (
+    VastAPIError,
+    VastClient,
+    check_limits,
+    offer_rate,
+    positive_price,
+    read_api_key,
+)
 
 DEFAULT_IMAGE = "vastai/pytorch:2.10.0-cu128-cuda-12.9-mini-py311-2026-08-21"
 
@@ -95,11 +105,30 @@ def _wait_for_running(client: VastClient, instance_id: int, timeout_seconds: int
     )
 
 
+def _worker_probe(cfd: bool) -> str:
+    requirement = "import numpy" if cfd else "import torch; assert torch.cuda.is_available()"
+    gpu_probe = "" if cfd else "nvidia-smi -L && "
+    return (
+        "if [ -x /venv/main/bin/python ]; then p=/venv/main/bin/python; "
+        'elif command -v python >/dev/null; then p="$(command -v python)"; '
+        'else p="$(command -v python3)"; fi; '
+        f'"$p" --version && "$p" -c {shlex.quote(requirement)} && {gpu_probe}'
+        "printf '__PYTHON__=%s\\n' \"$p\""
+    )
+
+
+def check_worker_image(profile: str, image: str) -> None:
+    if profile in CFD_PROFILES and (not image.strip() or image == DEFAULT_IMAGE):
+        raise RuntimeError("CFD requires an explicit OpenFOAM v2406 --image (see Dockerfile.cfd)")
+
+
 def _wait_for_ssh(
     instance: dict[str, Any],
     key: str,
     known_hosts: str,
     timeout_seconds: int,
+    *,
+    cfd: bool = False,
 ) -> tuple[str, int, list[str], str]:
     endpoints = _ssh_endpoints(instance)
     if not endpoints:
@@ -109,14 +138,7 @@ def _wait_for_ssh(
         for host, port, route in endpoints:
             ssh = _ssh_base(host, port, key, known_hosts)
             try:
-                probe = (
-                    "if [ -x /venv/main/bin/python ]; then p=/venv/main/bin/python; "
-                    "elif command -v python >/dev/null; then p=\"$(command -v python)\"; "
-                    "else p=\"$(command -v python3)\"; fi; "
-                    "\"$p\" --version && \"$p\" -c 'import torch; "
-                    "assert torch.cuda.is_available()' && nvidia-smi -L && "
-                    "printf '__PYTHON__=%s\\n' \"$p\""
-                )
+                probe = _worker_probe(cfd)
                 completed = subprocess.run(
                     [*ssh, probe],
                     capture_output=True,
@@ -164,17 +186,16 @@ def _project_archive(project_dir: Path) -> Path:
     descriptor, raw_path = tempfile.mkstemp(prefix="vast-benchmarking-", suffix=".tar.gz")
     os.close(descriptor)
     archive_path = Path(raw_path)
-    excluded = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", "results"}
+    # Only Python modules and the bundled case are needed on a rented host.
+    package = project_dir / "src/vast_benchmarking"
     with tarfile.open(archive_path, "w:gz") as archive:
-        for path in project_dir.rglob("*"):
-            relative = path.relative_to(project_dir)
-            if any(part in excluded for part in relative.parts):
-                continue
-            archive.add(path, arcname=relative, recursive=False)
+        for path in (*package.glob("*.py"), *package.glob("cavity/*/*")):
+            if path.is_file() and not path.is_symlink():
+                archive.add(path, arcname=path.relative_to(project_dir), recursive=False)
     return archive_path
 
 
-def _upload_project(ssh: list[str], project_dir: Path) -> None:
+def _upload_project(ssh: list[str], project_dir: Path) -> str:
     archive = _project_archive(project_dir)
     try:
         with archive.open("rb") as archive_handle:
@@ -189,6 +210,7 @@ def _upload_project(ssh: list[str], project_dir: Path) -> None:
             )
         if remote.returncode != 0:
             raise RuntimeError(f"project upload failed with exit code {remote.returncode}")
+        return hashlib.sha256(archive.read_bytes()).hexdigest()
     finally:
         archive.unlink(missing_ok=True)
 
@@ -220,13 +242,17 @@ def _download_result(
 
 
 def run_offer(args: argparse.Namespace) -> int:
+    check_worker_image(args.profile, args.image)
+    check_limits(args.budget, args.max_hourly, args.max_instance_minutes, args.disk_gb)
+    cfd = args.profile in CFD_PROFILES
+    cpu_only = cfd or args.profile == "cpu"
     api_key = read_api_key(args.env_file)
     client = VastClient(api_key)
     db_path = str(Path(args.db).resolve())
     project_dir = Path(args.project_dir).resolve()
     results_dir = Path(args.results_dir).resolve()
     ssh_key = str(Path(args.ssh_key).expanduser().resolve())
-    if not project_dir.joinpath("pyproject.toml").is_file():
+    if not project_dir.joinpath("src/vast_benchmarking/__main__.py").is_file():
         raise RuntimeError(f"project directory is invalid: {project_dir}")
     if not Path(ssh_key).is_file():
         raise RuntimeError(f"SSH key does not exist: {ssh_key}")
@@ -239,16 +265,16 @@ def run_offer(args: argparse.Namespace) -> int:
         ids = [instance.get("id") for instance in active_instances]
         raise RuntimeError(f"refusing to create another instance while these exist: {ids}")
 
-    offer = client.offer(args.offer_id)
+    offer = client.offer(args.offer_id, disk_gb=args.disk_gb)
     if not offer.get("rentable", False) or offer.get("rented", False):
         raise RuntimeError(f"offer {args.offer_id} is not currently rentable")
-    hourly_rate = float(offer.get("dph_total_adj") or offer.get("dph_total") or 0)
+    hourly_rate = offer_rate(offer, args.disk_gb)
     if hourly_rate <= 0 or hourly_rate > args.max_hourly:
         raise RuntimeError(
             f"offer rate ${hourly_rate:.4f}/hr violates max hourly ${args.max_hourly:.4f}/hr"
         )
     cuda_max = float(offer.get("cuda_max_good") or 0)
-    if cuda_max < args.min_cuda:
+    if not cpu_only and cuda_max < args.min_cuda:
         raise RuntimeError(
             f"offer CUDA ceiling {cuda_max:.1f} is below required runtime {args.min_cuda:.1f}"
         )
@@ -307,24 +333,34 @@ def run_offer(args: argparse.Namespace) -> int:
             instance_id,
             _bounded_timeout(instance_deadline, args.startup_timeout_seconds),
         )
+        if instance.get("machine_id") != offer.get("machine_id"):
+            raise RuntimeError("Rental machine differs from the selected offer")
+        billed_rate = positive_price(instance.get("dph_total"))
+        if billed_rate > hourly_rate:
+            raise RuntimeError("Active rental exceeds the reserved hourly price")
         known_hosts = str(results_dir / f"known_hosts_{instance_id}")
         host, port, ssh, python_bin = _wait_for_ssh(
             instance,
             ssh_key,
             known_hosts,
             _bounded_timeout(instance_deadline, args.ssh_timeout_seconds),
+            cfd=cpu_only,
         )
-        _upload_project(ssh, project_dir)
+        worker_sha256 = _upload_project(ssh, project_dir)
 
         vast_meta = {
-            "category": args.category,
+            "category": args.profile if cfd else args.category,
             "offer_id": args.offer_id,
             "machine_id": offer.get("machine_id"),
             "instance_id": instance_id,
-            "hourly_rate": hourly_rate,
+            "hourly_rate": billed_rate,
+            "specs": public_specs(offer),
+            "disk_gb": args.disk_gb,
+            "worker_sha256": worker_sha256,
             "verification": offer.get("verification"),
             "reliability": offer.get("reliability"),
             "geolocation": offer.get("geolocation"),
+            "image": args.image,
             "listed_gpu_name": offer.get("gpu_name"),
             "listed_num_gpus": offer.get("num_gpus"),
             "listed_gpu_ram_mib": offer.get("gpu_ram"),
@@ -353,6 +389,17 @@ def run_offer(args: argparse.Namespace) -> int:
                 json.dumps(vast_meta, separators=(",", ":")),
             ]
         )
+        if cfd:
+            remote_command = shlex.join(
+                [
+                    "bash",
+                    "-c",
+                    "if ! command -v pimpleFoam >/dev/null; then "
+                    "source /usr/lib/openfoam/openfoam2406/etc/bashrc || exit 1; fi; "
+                    + "exec "
+                    + remote_command,
+                ]
+            )
         completed = subprocess.run(
             [*ssh, remote_command],
             check=False,
@@ -362,6 +409,8 @@ def run_offer(args: argparse.Namespace) -> int:
         result_path = results_dir / f"{args.category}-{instance_id}.json"
         _download_result(host, port, ssh_key, known_hosts, result_path)
         result = ingest_json(db_path, result_path)
+        if result.status != "complete" or result.profile != args.profile:
+            benchmark_returncode = 2
         print(
             json.dumps(
                 {
@@ -432,7 +481,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--ssh-key", default="~/.ssh/vast_benchmark_ed25519")
     run_parser.add_argument("--image", default=DEFAULT_IMAGE)
     run_parser.add_argument("--disk-gb", type=int, default=32)
-    run_parser.add_argument("--profile", choices=("smoke", "standard"), default="standard")
+    run_parser.add_argument("--profile", choices=PROFILES, default="standard")
     run_parser.add_argument("--benchmark-max-seconds", type=int, default=540)
     run_parser.add_argument("--startup-timeout-seconds", type=int, default=900)
     run_parser.add_argument("--ssh-timeout-seconds", type=int, default=300)

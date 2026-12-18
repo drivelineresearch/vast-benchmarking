@@ -53,10 +53,10 @@ class BenchmarkConfig:
                 disk_mib=64,
                 cpu_worker_limit=4,
             )
-        if profile != "standard":
+        if profile not in ("standard", "cpu"):
             raise ValueError(f"unknown profile: {profile}")
         return cls(
-            profile="standard",
+            profile=profile,
             max_seconds=540,
             gpu_kernel_seconds=8.0,
             gpu_cv_seconds=12.0,
@@ -367,12 +367,20 @@ class NvidiaMonitor:
 def _cuda_elapsed(action: Any, duration: float) -> tuple[int, float]:
     import torch
 
+    # Keep the GPU fed, but limit the work still queued when the timer expires.
+    fences = [torch.cuda.Event(), torch.cuda.Event()]
     torch.cuda.synchronize()
     started = time.perf_counter()
     iterations = 0
+    batch = 0
     while time.perf_counter() - started < duration:
         action()
         iterations += 1
+        if iterations % 16 == 0:
+            fences[batch % 2].record()
+            if batch:
+                fences[(batch - 1) % 2].synchronize()
+            batch += 1
     torch.cuda.synchronize()
     return iterations, max(time.perf_counter() - started, 1e-9)
 

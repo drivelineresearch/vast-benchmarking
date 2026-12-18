@@ -22,6 +22,12 @@ EXPECTED_SDIST = {
     "scripts/check_public_release.py",
 }
 EXPECTED_WHEEL = {
+    "vast_benchmarking/cavity/0/U",
+    "vast_benchmarking/cavity/constant/transportProperties",
+    "vast_benchmarking/cavity/system/fvSolution",
+    "vast_benchmarking/inventory.py",
+    "vast_benchmarking/templates/compare.html",
+    "vast_benchmarking/templates/macros.html",
     "vast_benchmarking/static/favicon.ico",
     "vast_benchmarking/static/fonts/Geist-Variable.woff2",
     "vast_benchmarking/static/vast-benchmarking-header-v2.png",
@@ -52,6 +58,8 @@ def inspect_entries(path: Path, entries: dict[str, bytes], expected: set[str]) -
 
     for name, data in entries.items():
         archive_path = Path(name)
+        if "static/brand/" in name:
+            findings.append(f"{path}: deployment-only branding {name}")
         if any(part in FORBIDDEN_PARTS for part in archive_path.parts):
             findings.append(f"{path}: forbidden path {name}")
         if archive_path.suffix.lower() in FORBIDDEN_SUFFIXES:

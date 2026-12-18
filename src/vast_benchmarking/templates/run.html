@@ -1,67 +1,61 @@
 {% extends "base.html" %}
+{% from "macros.html" import price, specs %}
 {% block title %}{{ run.label }}{% endblock %}
 {% block content %}
-<section class="run-hero">
-  <a class="back-link" href="{{ url_for('index') }}">← Leaderboards</a>
-  <p class="eyebrow">BENCHMARK RUN</p>
-  <h1>{{ run.label }}</h1>
-  <div class="run-tags">
-    <span>{{ run.status }}</span>
-    <span>{{ '%.1f'|format(run.duration_seconds) }} seconds</span>
-    <span>{{ run.profile }}</span>
-    {% if run.machine_id %}<span>Machine {{ run.machine_id }}</span>{% endif %}
-    {% if run.offer_id %}<span>Offer {{ run.offer_id }}</span>{% endif %}
-  </div>
-</section>
-
-<section class="system-grid">
-  <article><span>GPU</span><strong>{{ run.gpu_summary }}</strong></article>
-  <article><span>CPU</span><strong>{{ run.cpu_model }}</strong></article>
-  <article><span>Effective cores</span><strong>{{ run.cpu_effective }}</strong></article>
-  <article><span>Hourly rate</span><strong>{% if run.hourly_rate is not none %}${{ '%.3f'|format(run.hourly_rate) }}{% else %}Local{% endif %}</strong></article>
-  {% if run.system.gpus %}<article><span>Concurrent GPU coverage</span><strong>{{ run.gpu_results|length }} / {{ run.system.gpus|length }}</strong></article>{% endif %}
-</section>
-
-{% if annotation %}
-<section class="machine-note {{ annotation.disposition }}">
-  <div>
-    <span>{{ annotation.disposition }}</span>
-    <strong>{{ annotation.rating or 'Operational note' }}</strong>
-  </div>
-  <p>{{ annotation.notes }}</p>
-</section>
+<a class="back" href="{{ url_for('index',scope=scope,metric=run.profile if run.profile.startswith('cfd-') else 'cpu_multi' if run.profile == 'cpu' else 'gpu_cv') }}#rankings">← Category rankings</a>
+<h1>{{ run.label }}</h1>
+<p>{{ 'Machine #' ~ run.machine_id if run.machine_id else 'Local' }} · {{ record.location }} · {{ price(run.hourly_rate) }}{% if run.hourly_rate %}/h{% endif %} · {{ run.profile }} · {{ '%.1f'|format(run.duration_seconds) }} seconds · {{ run.status }}</p>
+{% if record.runs|length > 1 %}
+<nav class="tabs" aria-label="Profiles on this allocation">{% for sibling in record.runs|reverse %}
+  <a href="{{ url_for('run_detail',run_id=sibling.run_id) }}" {% if sibling.run_id == run.run_id %}aria-current="page"{% endif %}>{{ sibling.profile }}</a>
+{% endfor %}</nav>
 {% endif %}
-
-{% if run.errors %}
-<section class="warning-panel">
-  <strong>Run diagnostics</strong>
-  {% for error in run.errors %}<p>{{ error }}</p>{% endfor %}
-</section>
-{% endif %}
-
-{% for category, metrics in categories.items() %}
-<section class="panel metric-panel">
-  <div class="section-heading"><h2>{{ category|upper }}</h2><span>{{ metrics|length }} metrics</span></div>
-  <div class="metric-table">
-    {% for metric in metrics %}
-    <div class="metric-row">
-      <span>{{ metric.name }}</span>
-      <strong>{{ '%.3f'|format(metric.value) }} <small>{{ metric.unit }}</small></strong>
-    </div>
-    {% endfor %}
+{% if annotation %}<p class="notice"><strong>{{ annotation.rating or annotation.disposition }}</strong> {{ annotation.notes }}</p>{% endif %}
+{% if run.errors %}<div class="notice"><h2>Run diagnostics</h2>{% for error in run.errors %}<p>{{ error }}</p>{% endfor %}</div>{% endif %}
+{% for metric in run.metrics if metric.category == 'cfd' and metric.metadata.build %}
+<section><h2>OpenFOAM step times</h2>
+  <p>{{ '{:,}'.format(metric.metadata.cells) }} cells · {{ metric.metadata.ranks }} MPI ranks · {{ metric.metadata.warmup_steps }} warmup steps excluded</p>
+  <div class="intervals">
+  {% for seconds in metric.metadata.step_seconds %}
+    <div><small>Step {{ loop.index + metric.metadata.warmup_steps }}</small><strong>{{ '%.3f'|format(seconds) }} s</strong><div class="bar"><i style="width: {{ 100*seconds/(metric.metadata.step_seconds|max) }}%"></i></div></div>
+  {% endfor %}
   </div>
+  <p class="help">{{ metric.metadata.build }}<small>Case SHA-256 · {{ metric.metadata.case_sha256 }}</small></p>
 </section>
 {% endfor %}
-
-<section class="panel raw-meta">
-  <div class="section-heading"><h2>Environment</h2></div>
-  <dl>
-    <dt>Hostname</dt><dd>{{ run.hostname }}</dd>
-    <dt>Platform</dt><dd>{{ run.system.platform }}</dd>
-    <dt>Python</dt><dd>{{ run.system.python_version }}</dd>
-    <dt>PyTorch</dt><dd>{{ run.system.torch_version or 'Unavailable' }}</dd>
-    <dt>CUDA</dt><dd>{{ run.system.torch_cuda_version or 'Unavailable' }}</dd>
-    <dt>Finished</dt><dd>{{ run.finished_at }}</dd>
-  </dl>
+{% if run.gpu_results %}
+<section><h2>Concurrent GPU results</h2>
+  <div class="scroll" role="region" aria-label="Individual card results" tabindex="0"><table>
+    <thead><tr><th>GPU</th><th>Device</th><th>Limit (W)</th><th>Images/s</th><th>FP16 TFLOP/s</th><th>Copy GB/s</th><th>To GPU GB/s</th><th>To CPU GB/s</th><th>Peak GiB</th></tr></thead>
+    <tbody>
+      {% for gpu in run.gpu_results %}
+      {% set device = run.system.gpus|selectattr('index','equalto',gpu.device_index)|first %}
+      <tr><th>{{ gpu.device_index }}</th><td>{{ gpu.name or 'Unavailable' }}</td>
+        {% for value in [device.power_limit_w if device else none,gpu.cv_images_per_sec,(gpu.gemm_tflops or {}).get('heavy'),gpu.device_copy_gbps,gpu.host_to_device_gbps,gpu.device_to_host_gbps,gpu.peak_allocated_bytes/1073741824 if gpu.peak_allocated_bytes else none] %}
+          <td>{{ '{:,.2f}'.format(value) if value is number else 'Unavailable' }}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody></table>
+  </div>
+</section>
+{% endif %}
+<section>
+  <h2>Measurements</h2>
+  <div class="scroll" role="region" aria-label="Run measurements" tabindex="0">
+    <table class="measures">
+      {% for category, metrics in categories.items() %}
+      <tbody><tr class="group"><th colspan="2">{{ category|upper }}</th></tr>
+      {% for metric in metrics %}
+      <tr><th scope="row">{{ metric.name }}</th><td class="num">{{ '{:,.3f}'.format(metric.value) }} {{ metric.unit }}</td></tr>
+      {% endfor %}</tbody>
+      {% endfor %}
+    </table>
+  </div>
+  <p class="help">Run {{ run.run_id }} · Finished {{ run.finished_at }}</p>
+</section>
+<section><h2>Machine specifications</h2>
+  <p>Measured specs come from the same allocation. GPU details follow device order.</p>
+  {{ specs([record]) }}
 </section>
 {% endblock %}

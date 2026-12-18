@@ -1,37 +1,34 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light">
-    <meta name="theme-color" content="#fafafa">
-    <title>{% block title %}Vast Bench Lab{% endblock %} · Driveline</title>
-    <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}" sizes="any">
-    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='favicon-32.png') }}">
-    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
-    <script src="{{ url_for('static', filename='app.js') }}" defer></script>
-  </head>
-  <body>
-    <header class="site-header">
-      <a class="brand" href="{{ url_for('index') }}" aria-label="Vast Bench Lab home">
-        <span class="brand-mark">D</span>
-        <span>
-          <strong>DRIVELINE</strong>
-          <small>VAST BENCH LAB</small>
-        </span>
-      </a>
-      <div class="header-status">
-        <span class="status-dot"></span>
-        SQLite-backed results
-      </div>
-    </header>
-    <main>
-      {% block content %}{% endblock %}
-    </main>
-    <footer>
-      <span>Driveline Research</span>
-      <span>Raw benchmark metrics and rental prices captured at run time.</span>
-    </footer>
-  </body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#000000">
+  <title>{% block title %}Vast benchmarks{% endblock %} · Driveline Research</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='favicon-32.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v='6') }}">
+  {% block head %}{% endblock %}
+  <script defer src="{{ url_for('static', filename='app.js', v='5') }}"></script>
+</head>
+<body{% if branded %} class="branded"{% endif %}>
+  <a href="#main" class="skip">Skip to results</a>
+  <header><div class="wrap mast">
+    <a class="brand" href="{{ url_for('index') }}">
+      {% if branded %}<img src="{{ url_for('static',filename='brand/driveline-baseball_logo_full_orange_transparent.png') }}" width="174" height="58" alt="Driveline Baseball">{% endif %}
+      <strong>Vast benchmarks</strong>
+    </a>
+    <nav aria-label="Sections">
+      <a href="{{ url_for('index',scope=scope) }}">Rankings</a>
+      {% if has_baseball %}<a class="case-link" href="{{ url_for('baseball') }}"{% if request.endpoint == 'baseball' %} aria-current="page"{% endif %}>Baseball CFD</a>{% endif %}
+      <a href="{{ url_for('index',scope=scope) }}#inventory">Machines</a>
+      <a href="{{ url_for('index',scope=scope) }}#history">History</a>
+      <a href="{{ url_for('index',scope=scope) }}#method">Method</a>
+    </nav>
+  </div></header>
+  <main id="main" class="wrap">{% block content %}{% endblock %}</main>
+  <footer><div class="wrap">Driveline Research · Historical rates in USD at the time of each run</div></footer>
+</body>
 </html>
