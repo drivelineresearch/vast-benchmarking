@@ -10,9 +10,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .cfd import CFD_PROFILES, PROFILES
 from .storage import rental_summary
-from .vast_api import VastClient, read_api_key
-from .vast_runner import DEFAULT_IMAGE
+from .vast_api import VastClient, check_limits, offer_rate, read_api_key
+from .vast_runner import DEFAULT_IMAGE, check_worker_image
 
 
 def load_manifest(path: str | Path) -> list[dict[str, Any]]:
@@ -38,10 +39,6 @@ def load_manifest(path: str | Path) -> list[dict[str, Any]]:
     return normalized
 
 
-def offer_rate(offer: dict[str, Any]) -> float:
-    return float(offer.get("dph_total_adj") or offer.get("dph_total") or 0)
-
-
 def preflight_batch(
     client: VastClient,
     entries: list[dict[str, Any]],
@@ -51,7 +48,9 @@ def preflight_batch(
     max_hourly: float,
     min_cuda: float,
     max_instance_minutes: float,
+    disk_gb: int = 32,
 ) -> dict[str, Any]:
+    check_limits(budget, max_hourly, max_instance_minutes, disk_gb)
     active = client.instances()
     if active:
         raise RuntimeError(
@@ -61,10 +60,10 @@ def preflight_batch(
     selected: list[dict[str, Any]] = []
     machine_ids: set[int] = set()
     for entry in entries:
-        offer = client.offer(entry["offer_id"])
+        offer = client.offer(entry["offer_id"], disk_gb=disk_gb)
         if not offer.get("rentable", False) or offer.get("rented", False):
             raise RuntimeError(f"offer {entry['offer_id']} is not currently rentable")
-        rate = offer_rate(offer)
+        rate = offer_rate(offer, disk_gb)
         if rate <= 0 or rate > max_hourly:
             raise RuntimeError(
                 f"offer {entry['offer_id']} rate ${rate:.4f}/hr violates "
@@ -148,7 +147,7 @@ def _child_command(args: argparse.Namespace, entry: dict[str, Any]) -> list[str]
         "--max-instance-minutes",
         str(args.max_instance_minutes),
         "--max-hourly",
-        str(args.max_hourly),
+        str(min(args.max_hourly, entry["hourly_rate"])),
         "--min-cuda",
         str(args.min_cuda),
         "--budget",
@@ -158,6 +157,7 @@ def _child_command(args: argparse.Namespace, entry: dict[str, Any]) -> list[str]
 
 
 def run_batch(args: argparse.Namespace) -> int:
+    check_worker_image(args.profile, args.image)
     entries = load_manifest(args.manifest)
     client = VastClient(read_api_key(args.env_file))
     db_path = str(Path(args.db).resolve())
@@ -172,8 +172,9 @@ def run_batch(args: argparse.Namespace) -> int:
         spent=spent,
         budget=args.budget,
         max_hourly=args.max_hourly,
-        min_cuda=args.min_cuda,
+        min_cuda=0 if args.profile in (*CFD_PROFILES, "cpu") else args.min_cuda,
         max_instance_minutes=args.max_instance_minutes,
+        disk_gb=args.disk_gb,
     )
     batch_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     batch_dir = Path(args.results_dir) / "batches" / batch_id
@@ -183,7 +184,7 @@ def run_batch(args: argparse.Namespace) -> int:
 
     children: list[tuple[dict[str, Any], subprocess.Popen[bytes], Any]] = []
     try:
-        for entry in entries:
+        for entry in preflight["runs"]:
             log_handle = (batch_dir / f"{entry['category']}-{entry['offer_id']}.log").open("wb")
             process = subprocess.Popen(
                 _child_command(args, entry),
@@ -207,9 +208,7 @@ def run_batch(args: argparse.Namespace) -> int:
         for entry, process, _log_handle in children:
             returncodes[entry["offer_id"]] = process.wait()
             print(
-                json.dumps(
-                    {"finished_offer": entry["offer_id"], "returncode": process.returncode}
-                ),
+                json.dumps({"finished_offer": entry["offer_id"], "returncode": process.returncode}),
                 flush=True,
             )
     except BaseException:
@@ -246,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ssh-key", default="~/.ssh/vast_benchmark_ed25519")
     parser.add_argument("--image", default=DEFAULT_IMAGE)
     parser.add_argument("--disk-gb", type=int, default=32)
-    parser.add_argument("--profile", choices=("smoke", "standard"), default="standard")
+    parser.add_argument("--profile", choices=PROFILES, default="standard")
     parser.add_argument("--benchmark-max-seconds", type=int, default=540)
     parser.add_argument("--startup-timeout-seconds", type=int, default=900)
     parser.add_argument("--ssh-timeout-seconds", type=int, default=300)

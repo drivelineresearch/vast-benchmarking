@@ -19,8 +19,8 @@
 ## Overview
 
 Vast Benchmarking is a bounded Python benchmark for comparing Vast.ai Docker offers on
-computer-vision GPU throughput, effective CPU concurrency, single-thread CPU speed,
-memory throughput, and storage performance.
+computer-vision GPU throughput, OpenFOAM solver speed, effective CPU concurrency,
+single-thread CPU speed, memory throughput, and storage performance.
 
 Each run produces portable JSON. The project can also store normalized results in
 SQLite and serve them through a Flask dashboard with category rankings and notes for
@@ -49,9 +49,10 @@ IDs, exact results, historical rental rates, campaign cost, and acceptance cavea
 | --- | --- |
 | GPU | Concurrent FP16 GEMM, synthetic CV convolution, transport, utilization, power, and temperature |
 | CPU | Effective cgroup/affinity capacity, single/all-core SHA-256, and Torch matmul |
+| CFD | OpenFOAM v2406 PIMPLE steps per hour and per dollar at 14 or 32 MPI ranks |
 | Memory | NumPy copy, fill, and scale bandwidth |
 | Disk | Fsync-backed sequential writes and cache-advised reads |
-| Dashboard | Percent-of-best rankings, historical price context, perf/$ sorting, and durable machine notes |
+| Dashboard | Workload rankings, hourly rates, job cost estimates, machine comparisons and CSV inventory |
 
 The detailed contracts and interpretation rules live in
 [benchmark methodology](docs/benchmark-methodology.md).
@@ -72,8 +73,39 @@ uv run vast-benchmark serve \
   --port 8080
 ```
 
-Open <http://127.0.0.1:8080>. Health is available at `/healthz`, and normalized data at
-`/api/runs`.
+Open <http://127.0.0.1:8080>. Choose a workload and sort by speed or performance per
+dollar. Select up to four machines to compare specs. The dashboard serves the machine
+inventory at `/inventory.csv`, normalized runs at `/api/runs` and health at `/healthz`.
+The [hosting guide](docs/self-hosting.md#campaign-summaries) covers optional billing data.
+
+Use `--profile cpu` for the standard CPU, memory and disk workloads on a host
+without CUDA. This profile skips the GPU test even if the host has visible cards.
+
+## OpenFOAM on CPU
+
+Run the same synthetic cavity at the rank count you plan to use per case. Each
+profile requires that many physical cores in the process affinity and enough CPU
+quota. The CPU profiles skip CUDA and have separate rankings.
+
+```bash
+docker build -f Dockerfile.cfd -t vast-cfd:local .
+docker run --rm --network none --shm-size=1g -e CFD_PROFILE=cfd-14 vast-cfd:local
+```
+
+Set `CFD_PROFILE=cfd-32` for 32 ranks. With OpenFOAM v2406 and Open MPI loaded
+locally, use either profile with the regular CLI.
+
+```bash
+uv run vast-benchmark run --profile cfd-14 --output results/cfd-14.json --db results/cfd.sqlite
+uv run vast-benchmark run --profile cfd-32 --output results/cfd-32.json --db results/cfd.sqlite
+uv run vast-benchmark serve --db results/cfd.sqlite
+```
+
+Use [the CFD methodology](docs/benchmark-methodology.md#openfoam-on-cpu) to
+interpret the timings. The case measures solver throughput on a fixed mesh.
+The optional [baseball comparison](docs/benchmark-methodology.md#rotating-baseball)
+shows complete rotating-mesh runs, paired by machine and MPI rank count.
+The dashboard reads those trials from a separate [campaign file](docs/self-hosting.md#baseball-trials).
 
 ## Docker and Vast.ai
 

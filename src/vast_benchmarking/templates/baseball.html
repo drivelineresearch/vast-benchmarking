@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% set case = report.case %}
+{% macro elapsed(seconds) -%}
+  {% set s = seconds|round|int -%}
+  {{ s // 60 }}m {{ '%02d'|format(s % 60) }}s
+{%- endmacro %}
+{% macro usd(amount) -%}{{ '$%.3f'|format(amount) }}{%- endmacro %}
+{% block title %}Baseball CFD{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static',filename='baseball.css',v='2') }}">{% endblock %}
+{% block content %}
+<div class="topline">
+  <div>
+    <h1>Four-seam backspin</h1>
+    <p>Driveline CFD · Rotating baseball · {{ case.solver }} · {{ case.model }}</p>
+  </div>
+  <div class="tools">
+    {% if 1 <= earlier|length <= 4 %}<a class="action" href="{{ url_for('compare',scope='latest',rental=earlier) }}">Original machine specs</a>{% endif %}
+    {% if report.pending or not report.settled %}<a class="action" href="{{ url_for('baseball') }}">Refresh status</a>{% endif %}
+    {% if report.trials %}<a class="action primary" href="{{ url_for('baseball_csv') }}">Download trials CSV</a>{% endif %}
+  </div>
+</div>
+<section class="summary" aria-label="Case settings">
+  <div><small>Mesh cells</small><strong>{{ '{:,}'.format(case.cells) }}</strong></div>
+  <div><small>Inflow</small><strong>{{ '%g'|format(case.inflow) }} m/s</strong></div>
+  <div><small>Backspin</small><strong>{{ '{:,}'.format(case.rpm) }} rpm</strong></div>
+  <div><small>Time steps</small><strong>{{ case.steps }} × {{ '%g'|format(case.degrees) }}°</strong></div>
+  <div><small>Rotation</small><strong>{{ '%g'|format(case.turns) }} turn</strong></div>
+</section>
+
+<section aria-labelledby="runtime">
+  <div class="line">
+    <div>
+      <h2 id="runtime">Runtime and cost per case</h2>
+      <p>{% if report.longest %}Lower is better. Each bar shows elapsed time on the same scale.{% else %}The same case runs at 14 and 32 MPI ranks on each machine.{% endif %}</p>
+    </div>
+    <small>Updated {{ report.checked[:10] }} · {{ report.checked[11:19] }} UTC</small>
+  </div>
+  {% if report.fastest %}
+  <div class="case-best">
+    {% for title, entry in [('Shortest runtime', report.fastest), ('Lowest case cost', report.cheapest)] %}
+    <div><small>{{ title }}{% if report.pending %} so far{% endif %}</small>
+      <strong>{{ elapsed(entry.seconds) if loop.first else usd(entry.cost) }}</strong>
+      <span>#{{ entry.machine_id }} · {{ entry.rank }} ranks</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="case-hosts">
+    {% for host in report.hosts %}
+    {% set progress = host.progress %}
+    <article>
+      <div class="line">
+        <h3>Machine #{{ host.machine_id }}</h3>
+        <span class="state {{ 'ok' if host.state == 'complete' else 'issue' if host.state in ['stopped','unknown','unavailable'] }}">{{ host.label }}</span>
+      </div>
+      {% if host.hourly_rate %}
+      <small>{{ '$%.4f'|format(host.hourly_rate) }}/h including disk{% if host.capacity.cpu_effective %} · {{ '%.2f'|format(host.capacity.cpu_effective) }} effective vCPU{% endif %}</small>
+      {% endif %}
+      {% if progress.rank %}
+      <div class="case-progress">
+        <strong>Pair {{ progress.pair }} · {{ progress.rank }} MPI ranks</strong>
+        {% if progress.step is defined %}
+        <span>{{ progress.step }} of {{ case.steps }} steps</span>
+        <progress value="{{ progress.step }}" max="{{ case.steps }}" aria-label="Solver steps"></progress>
+        {% endif %}
+      </div>
+      {% endif %}
+      {% if host.results %}
+      <div class="case-data">
+        <div class="case-head"><span>MPI ranks</span><span>Case time</span><span>Est. cost</span></div>
+        {% for row in host.results %}
+        <div class="case-row">
+          <strong>{{ row.rank }}</strong>
+          <div>{{ elapsed(row.seconds) }}</div>
+          <div>{{ usd(row.cost) }}</div>
+          <div class="bar" aria-hidden="true"><i style="width: {{ 100*row.seconds/report.longest }}%"></i></div>
+          <small>Solver {{ elapsed(row.solver) }}{% if row.samples > 1 %} · Case range {{ elapsed(row.min) }} to {{ elapsed(row.max) }}{% endif %}</small>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="case-delta">
+        <strong>{{ '%.2f'|format(host.speedup) }}×</strong> throughput at 32 vs. 14 ranks
+        {% set dt = host.results[0].seconds - host.results[1].seconds %}
+        {% set dc = host.results[0].cost - host.results[1].cost %}
+        {% if dt|abs >= 0.5 and dc|abs >= 0.0005 %}
+        <div>{{ elapsed(dt|abs) }} {{ 'faster' if dt > 0 else 'slower' }} · {{ usd(dc|abs) }} {{ 'less' if dc > 0 else 'more' }} per case</div>
+        {% endif %}
+        <small>{{ host.pairs }} complete {{ 'pair' if host.pairs == 1 else 'pairs' }} · {{ 'Single run per rank count' if host.pairs == 1 else 'Medians by rank count' }}</small>
+      </div>
+      {% else %}
+      <p class="case-wait">
+        {% if host.state == 'waiting' %}No eligible rental at or below {{ '$%.2f'|format(report.rate_cap) }}/h yet.
+        {% elif host.state == 'unknown' %}Vast did not return a usable availability check.
+        {% elif host.state == 'unavailable' %}No eligible offer became available.
+        {% elif host.state == 'stopped' %}The rental ended without a complete pair.
+        {% else %}A comparison needs one completed case at each rank count.{% endif %}
+      </p>
+      {% endif %}
+      {% if host.excluded %}<p class="notice">{{ host.excluded }} record(s) failed the case checks and were excluded.</p>{% endif %}
+      {% if host.trials|length > 2*host.pairs %}<small>Unpaired runs appear in the trial log only.</small>{% endif %}
+      {% if host.final_charge %}<p>Vast billed {{ usd(host.charge) }} for the entire rental.</p>
+      {% elif host.charge is not none %}<p>Posted for this rental{% if host.billed_at %} as of {{ host.billed_at[11:16] }} UTC{% endif %} · {{ usd(host.charge) }}</p>
+      {% elif host.hourly_rate %}<p>Rental charges pending</p>{% endif %}
+      {% if host.failed_setup %}<small>Earlier setup failures cost {{ usd(host.failed_setup) }}. The budget includes this charge.</small>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% if report.by_rank %}
+  <div class="case-gaps">
+    <h3>Machine differences at the same rank count{% if report.pending %} so far{% endif %}</h3>
+    {% for gap in report.by_rank %}
+    <div>
+      <strong>{{ gap.rank }} ranks</strong>
+      <span>{% if gap.seconds_saved < 0.5 %}Times within 1 second{% else %}#{{ gap.faster }} ran {{ elapsed(gap.seconds_saved) }} faster{% endif %}</span>
+      <span>{% if gap.usd_saved < 0.0005 %}Costs within $0.001{% else %}#{{ gap.cheaper }} cost {{ usd(gap.usd_saved) }} less{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <p class="help">Case time includes partitioning the mesh, initializing flow, solving and reconstructing the final fields. Estimated cost multiplies that time by the rental rate. The full bill also covers startup, transfers and time between runs.</p>
+</section>
+{% if report.trials %}
+<section aria-labelledby="trials">
+  <h2 id="trials">Trial log</h2>
+  <p>Each row is a finished case. Phase times are in seconds.</p>
+  <div class="scroll" role="region" aria-label="Timing by trial" tabindex="0">
+    <table class="case-trials">
+      <thead><tr><th scope="col">Machine</th><th>Pair</th><th>Ranks</th><th>Start UTC</th><th>Partition</th><th>Initialize</th><th>Solve</th><th>Reconstruct</th><th>Case time</th><th>Est. cost</th></tr></thead>
+      <tbody>
+      {% for host in report.hosts %}{% for t in host.trials %}
+        <tr>
+          <th scope="row">#{{ host.machine_id }}</th>
+          <td data-label="Pair">{{ t.pair }}{% if not t.paired %}<small>Unpaired</small>{% endif %}</td>
+          <td data-label="Ranks">{{ t.rank }}</td>
+          <td data-label="Start UTC">{{ t.start[5:10] }} · {{ t.start[11:19] }}</td>
+          {% for key in ['decompose','potential','pimple','reconstruct'] %}<td data-label="{{ ['Partition','Initialize','Solve','Reconstruct'][loop.index0] }}">{{ '%.2f'|format(t.phases[key]) }}</td>{% endfor %}
+          <td data-label="Case time"><strong>{{ elapsed(t.seconds) }}</strong></td><td data-label="Est. cost">{{ usd(t.cost) }}</td>
+        </tr>
+      {% endfor %}{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+<section aria-labelledby="accounting">
+  <h2 id="accounting">Shared budget</h2>
+  <div class="case-budget">
+    <div><small>Original fleet charges</small><strong>{{ usd(report.prior_vast) }}</strong></div>
+    <div><small>Baseball rentals</small><strong>{{ usd(report.posted) if report.settled or report.posted else 'Pending' }}</strong>{% if report.posted and not report.settled %}<small>Posted so far</small>{% endif %}</div>
+    <div><small>Claude estimate</small><strong>{{ usd(report.model_estimate) }}</strong></div>
+    <div><small>{{ 'Combined estimate' if report.settled else 'Total budget' }}</small><strong>{% if report.settled %}{{ usd(report.total) }} of {% endif %}{{ '$%.2f'|format(report.budget) }}</strong></div>
+  </div>
+</section>
+<section>
+  <h2>How to read this test</h2>
+  <div class="method">
+    <div><h3>Same baseball, fresh start</h3>
+      <p>Each CPU run starts from the same input files. Only the Scotch partition count changes. The GPUs are part of the rental and stay idle during the solve.</p>
+    </div>
+    <div><h3>Matched trials</h3>
+      <p>Only pairs with all {{ case.steps }} steps, finite force records and reconstructed fields enter the comparison. The first pair starts at 32 ranks. Each repeat reverses the order.</p>
+    </div>
+    <div><h3>Throughput only</h3>
+      <p>This short run measures computer performance. The mesh passed the standard check and failed additional geometry checks. These timings cannot validate drag, lift or ball flight.</p>
+    </div>
+  </div>
+  {% if report.longest %}
+  <details class="case-source">
+    <summary>How consistent was the rank difference?</summary>
+    {% for h in report.hosts if h.pairs %}
+      {% set s = h.paired_sign %}
+      <h3>Machine #{{ h.machine_id }}</h3>
+      {% if s %}
+      <p>The 32-rank run took less time in {{ s.faster_32 }} of {{ s.non_ties }} pairs with unequal times. The exact 95% confidence interval for the chance of that outcome is {{ '%.1f'|format(s.probability_ci95[0]*100) }}% to {{ '%.1f'|format(s.probability_ci95[1]*100) }}%. The two-sided sign test gives p = {{ '%.3f'|format(s.sign_test_p) }}.</p>
+      {% else %}<p>All paired times were tied.</p>{% endif %}
+    {% endfor %}
+    <p>These calculations assume independent pairs under comparable conditions. Repeated runs on one rental may share background load. Treat the fastest and cheapest observations as specific to these rentals.</p>
+  </details>
+  {% endif %}
+  <details class="case-source">
+    <summary>Case files and machine details</summary>
+    <p><code>{{ case.case }}</code> · {{ '%g'|format(case.dt*1000000) }} µs per step · {{ '%g'|format(case.end*1000) }} ms of simulated time · {{ '%g'|format(case.tu_pct) }}% turbulence intensity</p>
+    <p>Driveline CFD revision <code>{{ case.revision }}</code></p>
+    <p>Inputs SHA-256 <code>{{ case.inputs_sha256 }}</code></p>
+    <p>Mesh SHA-256 <code>{{ case.mesh_sha256 }}</code></p>
+    {% for host in report.hosts if host.specs %}
+      <h3>#{{ host.machine_id }} · {{ host.specs.geolocation }}</h3>
+      <p>{{ host.specs.cpu_name }} · {{ host.specs.num_gpus }} × {{ host.specs.gpu_name }} · {{ host.specs.cpu_cores_effective }} offered vCPU</p>
+      {% if host.capacity.memory_effective_bytes %}<p>{{ '%.1f'|format(host.capacity.memory_effective_bytes / (1024**3)) }} GiB usable memory · {{ host.capacity.cpu_physical_allowed }} physical cores in affinity</p>{% endif %}
+    {% endfor %}
+    <p><a href="{{ url_for('baseball_api') }}">View case inputs, public specifications and trial data as JSON</a></p>
+  </details>
+</section>
+{% endblock %}

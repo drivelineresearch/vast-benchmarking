@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 import urllib.error
 import urllib.request
@@ -12,6 +13,35 @@ DEFAULT_API_BASE = "https://console.vast.ai/api/v0"
 
 class VastAPIError(RuntimeError):
     pass
+
+
+def positive_price(value: Any) -> float:
+    try:
+        price = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise VastAPIError("Missing or non-numeric hourly rate") from exc
+    if isinstance(value, bool) or not math.isfinite(price) or price <= 0:
+        raise VastAPIError("Hourly rate must be finite and positive")
+    return price
+
+
+def offer_rate(offer: dict[str, Any], disk_gb: int = 32) -> float:
+    """Reserve the highest applicable hourly quote, including the chosen disk."""
+    prices = [positive_price(offer.get("dph_total"))]
+    for other in (offer.get("dph_total_adj"), (offer.get("search") or {}).get("totalHour")):
+        if other is not None:
+            prices.append(positive_price(other))
+    if "dph_base" in offer and "storage_cost" in offer:
+        storage = offer["storage_cost"]
+        if storage != 0:
+            storage = positive_price(storage)
+        prices.append(positive_price(offer["dph_base"]) + storage * disk_gb / 720)
+    return max(prices)
+
+
+def check_limits(budget: float, hourly: float, minutes: float, disk_gb: int) -> None:
+    if not all(math.isfinite(n) and n > 0 for n in (budget, hourly, minutes, disk_gb)):
+        raise VastAPIError("Budget, hourly cap, time limit and disk must be finite and positive")
 
 
 def read_api_key(env_file: str | None = None) -> str:
@@ -68,7 +98,10 @@ class VastClient:
                 # Instance creation is not safe to retry blindly. Vast may accept the
                 # rental before a throttled response reaches us; replaying the PUT can
                 # leave a second instance running.
-                if exc.code == 429 and method != "PUT" and attempt < 4:
+                safe_retry = method in {"GET", "DELETE"} or (
+                    method == "POST" and path == "bundles/"
+                )
+                if exc.code in (429, 503) and safe_retry and attempt < 4:
                     retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
                     try:
                         delay = max(float(retry_after), float(2**attempt))
@@ -76,9 +109,7 @@ class VastClient:
                         delay = float(2**attempt)
                     time.sleep(delay)
                     continue
-                raise VastAPIError(
-                    f"Vast API {method} {path} returned {exc.code}: {body}"
-                ) from exc
+                raise VastAPIError(f"Vast API {method} {path} returned {exc.code}: {body}") from exc
             except urllib.error.URLError as exc:
                 raise VastAPIError(f"Vast API {method} {path} failed: {exc}") from exc
         if not raw:
@@ -114,8 +145,12 @@ class VastClient:
 
     def instances(self) -> list[dict[str, Any]]:
         payload = self.request("GET", "instances/")
-        instances = payload.get("instances", [])
-        return instances if isinstance(instances, list) else [instances]
+        instances = payload.get("instances")
+        if not isinstance(instances, list) or any(
+            not isinstance(row, dict) or not row.get("id") for row in instances
+        ):
+            raise VastAPIError("Vast instance list was missing or invalid")
+        return instances
 
     def instance(self, instance_id: int) -> dict[str, Any]:
         payload = self.request("GET", f"instances/{instance_id}/")
@@ -128,15 +163,16 @@ class VastClient:
 
     def search_offers(self, filters: dict[str, Any]) -> list[dict[str, Any]]:
         payload = self.request("POST", "bundles/", filters, timeout=90)
-        offers = payload.get("offers", [])
+        offers = payload.get("offers")
         if not isinstance(offers, list):
             raise VastAPIError("Vast offers response did not contain a list")
         return offers
 
-    def offer(self, offer_id: int) -> dict[str, Any]:
+    def offer(self, offer_id: int, *, disk_gb: int = 32) -> dict[str, Any]:
         offers = self.search_offers(
             {
                 "limit": 25,
+                "allocated_storage": disk_gb,
                 "type": "ondemand",
                 "ask_contract_id": {"eq": offer_id},
             }

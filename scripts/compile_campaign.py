@@ -7,9 +7,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from vast_benchmarking.cfd import CFD_PROFILES, throughput_name
 from vast_benchmarking.storage import list_runs, save_machine_annotations
 
 PRIMARY_METRICS = {
+    **{profile: (throughput_name(ranks), "steps/h") for profile, ranks in CFD_PROFILES.items()},
     "gpu-heavy": ("gpu.concurrent.cv_images_per_sec_total", "images/s"),
     "high-effective-cpu": ("cpu.sha256_multi_gbps", "GB/s"),
     "fast-single-cpu": ("cpu.sha256_single_gbps", "GB/s"),
@@ -119,7 +121,18 @@ def compile_campaign(args: argparse.Namespace) -> tuple[list[dict[str, Any]], st
         if run.get("finished_at", "") >= args.since
         and run.get("vast", {}).get("category") in PRIMARY_METRICS
     ]
-    runs = [run for run in campaign_runs if run.get("status") == "complete"]
+    # list_runs is newest first. Match dashboard de-duplication for fixed rank counts.
+    runs = []
+    seen_cfd = set()
+    for run in campaign_runs:
+        if run.get("status") != "complete":
+            continue
+        if run["profile"] in CFD_PROFILES:
+            key = (run["machine_id"], run["profile"])
+            if key in seen_cfd:
+                continue
+            seen_cfd.add(key)
+        runs.append(run)
     generated_at = datetime.now(UTC).isoformat()
     annotations: dict[int, dict[str, Any]] = {}
     report_groups: dict[str, list[dict[str, Any]]] = {}
@@ -244,6 +257,8 @@ def compile_campaign(args: argparse.Namespace) -> tuple[list[dict[str, Any]], st
         "",
     ]
     for category in PRIMARY_METRICS:
+        if category in CFD_PROFILES and not report_groups[category]:
+            continue
         lines.extend(
             [
                 f"## {category}",

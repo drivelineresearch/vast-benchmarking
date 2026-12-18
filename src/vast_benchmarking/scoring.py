@@ -4,13 +4,24 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
-LEADERBOARD_METRICS = {
+from .cfd import CFD_PROFILES, throughput_name
+
+GENERAL_METRICS = {
     "gpu_cv": ("gpu.concurrent.cv_images_per_sec_total", "GPU CV throughput"),
     "gpu_compute": ("gpu.concurrent.gemm_heavy_tflops_total", "GPU FP16 compute"),
     "cpu_multi": ("cpu.sha256_multi_gbps", "CPU multicore"),
     "cpu_single": ("cpu.sha256_single_gbps", "CPU single thread"),
     "memory": ("memory.copy_gbps", "Memory copy"),
     "disk": ("disk.sequential_write_gbps", "Disk write"),
+}
+
+
+LEADERBOARD_METRICS = {
+    **GENERAL_METRICS,
+    **{
+        profile: (throughput_name(ranks), f"OpenFOAM · {ranks} ranks")
+        for profile, ranks in CFD_PROFILES.items()
+    },
 }
 
 
@@ -27,7 +38,7 @@ def relative_scores(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     maxima: dict[str, float] = {}
     for run in runs:
         values = metric_map(run.get("metrics", []))
-        for metric_name, _label in LEADERBOARD_METRICS.values():
+        for metric_name, _label in GENERAL_METRICS.values():
             value = values.get(metric_name)
             if value is not None and value > 0:
                 maxima[metric_name] = max(maxima.get(metric_name, 0.0), value)
@@ -36,7 +47,7 @@ def relative_scores(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for run in runs:
         values = metric_map(run.get("metrics", []))
         components: list[float] = []
-        for metric_name, _label in LEADERBOARD_METRICS.values():
+        for metric_name, _label in GENERAL_METRICS.values():
             value = values.get(metric_name)
             maximum = maxima.get(metric_name)
             if value is not None and maximum and value > 0:
@@ -46,7 +57,7 @@ def relative_scores(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if components
             else 0.0
         )
-        score = available_score * len(components) / len(LEADERBOARD_METRICS)
+        score = available_score * len(components) / len(GENERAL_METRICS)
         enriched = dict(run)
         enriched["relative_score"] = score
         enriched["score_components"] = len(components)
@@ -65,6 +76,7 @@ def metric_leaderboard(
                 vast = run.get("vast") or {}
                 gpus = system.get("gpus") or []
                 hourly_rate = run.get("hourly_rate")
+                intervals = (metric.get("metadata") or {}).get("step_seconds") or []
                 location = str(vast.get("geolocation") or "").strip(" ,")
                 rows.append(
                     {
@@ -76,9 +88,7 @@ def metric_leaderboard(
                         "machine_id": run.get("machine_id"),
                         "offer_id": run.get("offer_id"),
                         "instance_id": run.get("instance_id"),
-                        "hourly_rate": (
-                            float(hourly_rate) if hourly_rate is not None else None
-                        ),
+                        "hourly_rate": (float(hourly_rate) if hourly_rate is not None else None),
                         "verification": run.get("verification") or "unverified",
                         "reliability_pct": (
                             float(vast["reliability"]) * 100
@@ -91,6 +101,9 @@ def metric_leaderboard(
                         "gpu_vram_gib": (
                             float(gpus[0].get("memory_mib") or 0) / 1024 if gpus else 0
                         ),
+                        "physical_cores": system.get("cpu_physical_allowed"),
+                        "step_min": min(intervals, default=None),
+                        "step_max": max(intervals, default=None),
                         "cpu_model": run.get("cpu_model", "Unknown CPU"),
                         "cpu_effective": run.get("cpu_effective"),
                         "memory_gib": float(system.get("memory_total_bytes") or 0) / 1024**3,

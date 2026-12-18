@@ -15,7 +15,7 @@ class FakeClient:
     def instances(self) -> list[dict]:
         return self._instances
 
-    def offer(self, offer_id: int) -> dict:
+    def offer(self, offer_id: int, *, disk_gb: int = 32) -> dict:
         return self.offers[offer_id]
 
 
@@ -77,3 +77,31 @@ def test_batch_preflight_rejects_existing_instances() -> None:
             min_cuda=12.9,
             max_instance_minutes=30,
         )
+
+
+def test_preflight_checks_storage_and_locks_the_per_offer_rate():
+    from vast_benchmarking.batch_runner import _child_command, build_parser
+
+    entry = {"offer_id": 1, "category": "test", "label": "Synthetic"}
+    client = FakeClient(
+        {
+            1: {
+                "rentable": True,
+                "machine_id": 11,
+                "dph_total": 1.95,
+                "dph_total_adj": 1.9,
+                "cuda_max_good": 13.0,
+                "dph_base": 1.95,
+                "storage_cost": 0.9,
+            }
+        }
+    )
+    args = build_parser().parse_args(["--manifest", "batch.json", "--max-hourly", "2"])
+    limits = dict(spent=0, budget=20, max_hourly=2, min_cuda=12.9, max_instance_minutes=30)
+    with pytest.raises(RuntimeError, match="violates"):
+        preflight_batch(client, [entry], disk_gb=64, **limits)
+    info = preflight_batch(client, [entry], disk_gb=32, **limits)
+    row = info["runs"][0]
+    assert row["hourly_rate"] == pytest.approx(1.99)
+    command = _child_command(args, row)
+    assert float(command[command.index("--max-hourly") + 1]) == pytest.approx(1.99)

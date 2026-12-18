@@ -8,7 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .cfd import CFD_PROFILES
 from .models import BenchmarkResult
+from .validation import benchmark_status
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -126,6 +128,7 @@ def save_result(path: str | Path, result: BenchmarkResult) -> None:
                 finished_at = excluded.finished_at,
                 duration_seconds = excluded.duration_seconds,
                 status = excluded.status,
+                profile = excluded.profile,
                 label = excluded.label,
                 system_json = excluded.system_json,
                 config_json = excluded.config_json,
@@ -184,6 +187,16 @@ def save_result(path: str | Path, result: BenchmarkResult) -> None:
 def ingest_json(path: str | Path, json_path: str | Path) -> BenchmarkResult:
     payload = json.loads(Path(json_path).read_text())
     result = BenchmarkResult.from_dict(payload)
+    if result.profile in CFD_PROFILES and result.status == "complete":
+        result.status, issues = benchmark_status(
+            profile=result.profile,
+            system=result.system,
+            metrics=result.metrics,
+            gpu_results=result.gpu_results,
+            elapsed_seconds=result.duration_seconds,
+            max_seconds=float(result.config.get("max_seconds") or 0),
+        )
+        result.errors.extend(issue for issue in issues if issue not in result.errors)
     save_result(path, result)
     return result
 

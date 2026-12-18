@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .cfd import PROFILES
 from .runner import run_benchmark
 from .storage import ingest_json, init_db, save_machine_annotations
 
@@ -21,7 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     run_parser = subparsers.add_parser("run", help="Run the bounded hardware benchmark")
-    run_parser.add_argument("--profile", choices=("smoke", "standard"), default="standard")
+    run_parser.add_argument("--profile", choices=PROFILES, default="standard")
     run_parser.add_argument("--label", default="")
     run_parser.add_argument("--disk-dir", default="/tmp")
     run_parser.add_argument("--max-seconds", type=int)

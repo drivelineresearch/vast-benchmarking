@@ -102,7 +102,7 @@ def test_forwarded_prefix_is_used_for_links(tmp_path, sample_result: BenchmarkRe
     )
 
     assert response.status_code == 200
-    assert b'href="/vast-benchmark/static/app.css"' in response.data
+    assert b'href="/vast-benchmark/static/app.css?v=' in response.data
     assert b'href="/vast-benchmark/runs/' in response.data
 
 
@@ -132,3 +132,30 @@ def test_dashboard_normalizes_performance_and_value_independently(
     assert rows[1]["performance_percent"] == 50
     assert rows[0]["value_per_dollar_percent"] == 40
     assert rows[1]["value_per_dollar_percent"] == 100
+
+
+def test_cpu_rerun_preserves_latest_gpu_measurements(tmp_path, sample_result):
+    db = tmp_path / "mixed.sqlite"
+    sample_result.vast["category"] = "general"
+    sample_result.gpu_results = [{"device_index": 0, "cv_images_per_sec": 1200}]
+    save_result(db, sample_result)
+    cpu = deepcopy(sample_result)
+    cpu.run_id = "newer-cpu"
+    cpu.finished_at = "2026-08-21T12:15:00+00:00"
+    cpu.profile = "cpu"
+    cpu.system["gpus"] = []
+    cpu.gpu_results = []
+    cpu.metrics = [m for m in cpu.metrics if m.category != "gpu"]
+    save_result(db, cpu)
+    client = create_app(str(db)).test_client()
+    data = client.get("/api/runs").get_json()
+    for key in ("gpu_cv", "gpu_compute", "cpu_multi", "cpu_single", "memory", "disk"):
+        expected = sample_result.run_id if key.startswith("gpu") else cpu.run_id
+        assert [r["run_id"] for r in data["leaderboards"][key]["rows"]] == [expected]
+    assert data["inventory"]["789"]["groups"]["Per GPU"]["Vision (images/s)"] == "1200"
+    sample_result.run_id = "latest-standard"
+    sample_result.finished_at = "2026-08-21T12:30:00+00:00"
+    save_result(db, sample_result)
+    data = client.get("/api/runs").get_json()
+    assert [r["run_id"] for r in data["runs"]] == [sample_result.run_id]
+    assert all(r["leaderboard_state"] == "superseded" for r in data["all_runs"][1:])

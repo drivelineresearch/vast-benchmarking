@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% from "macros.html" import specs %}
+{% block title %}Compare machines{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('index', scope=scope) }}">← Category rankings</a>
+<h1>{{ "Machine comparison" if records|length > 1 else "Machine specifications" }}</h1>
+<p>Compare the listing with what the container exposed. Open a machine number for its runs. Missing readings stay blank in the CSV.</p>
+{{ specs(records, true) }}
+{% endblock %}

@@ -24,3 +24,5 @@ assets
 *.pem
 *.key
 id_*
+
+src/vast_benchmarking/static/brand

@@ -1,8 +1,8 @@
 # Running on Vast.ai
 
-The controller rents an exact Vast.ai offer, waits for CUDA-capable SSH, uploads the
-project, runs the bounded benchmark, downloads the result, records it in SQLite, and
-destroys only the instance it created.
+The controller rents an exact Vast.ai offer, checks the worker over SSH, uploads the
+benchmark modules and case files, and runs the bounded benchmark. It downloads the
+result, records it in SQLite, and destroys only the instance it created.
 
 > [!WARNING]
 > These commands can spend real money. Set an explicit budget that has been authorized
@@ -46,6 +46,32 @@ uv run vast-benchmark-runner run-offer \
 The offer ID identifies a rentable listing. The machine ID identifies the underlying
 host and is stored separately in the result. Do not substitute one identifier for the
 other.
+
+The controller prices the requested `--disk-gb`. It checks the maximum of the
+base price including storage, the total hourly quote and the adjusted quote.
+The dashboard uses the running instance’s hourly rate. In a batch, each
+worker also respects the price used to reserve its part of the budget.
+The ordinary runner estimates rental time at that rate. Budget separately for
+data transfer and reconcile provider charges before treating estimates as bills.
+
+For the CPU, memory and disk tests, use `--profile cpu` with an SSH-capable
+image containing Python and NumPy. PyTorch adds optional CPU matrix tests.
+This profile skips GPU checks.
+
+## OpenFOAM offers
+
+For either runner, select `--profile cfd-14` or `--profile cfd-32` and pass
+`--image` with an SSH-capable image that the worker can pull. Build
+`Dockerfile.cfd` for Linux amd64 as a starting point. A local Docker image
+alone is unavailable to a remote rental. These profiles require Python with
+NumPy, Open MPI and OpenFOAM v2406 with Scotch. The worker uses the active
+OpenFOAM environment or loads `/usr/lib/openfoam/openfoam2406/etc/bashrc`.
+
+CFD skips the CUDA ceiling and CUDA readiness checks. Use the profile name as
+the campaign category. The recorded category follows the rank count even if
+the offer label differs. Check the physical cores and CPU quota before
+planning concurrent cases. Marketplace logical core counts can include SMT.
+The budget and rental deadlines still apply.
 
 ## Run a bounded parallel campaign
 
@@ -104,7 +130,7 @@ local paths. Publish only reviewed, sanitized summaries.
 
 ## Image assumptions
 
-The default image is pinned in the source. It needs CUDA-capable PyTorch, a working
+For `standard` and `smoke`, the default image is pinned in the source. It needs CUDA-capable PyTorch, a working
 Python environment, `nvidia-smi`, SSH, and enough disk for the benchmark. If a host's
 CUDA ceiling is below the image requirement, record it as incompatible rather than as a
 failed performance result.
